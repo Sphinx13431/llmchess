@@ -1,8 +1,8 @@
 # LLM Chess
 
-A Python chess application managed with `uv`. The CLI currently supports
-human-vs-human play. The library includes position analysis, an Ollama provider,
-and a one-turn AI workflow; AI play is not wired into the CLI yet.
+A Python chess application managed with `uv`. The CLI supports human-vs-AI
+chess: the human plays White and the Ollama-backed AI plays Black. The library
+also exposes the game rules, position analysis, and one-turn AI workflow.
 
 ## Requirements
 
@@ -36,10 +36,20 @@ Start a new game with:
 uv run python -m llmchess
 ```
 
-Enter moves in UCI notation, such as `e2e4` or `g8f6`. The CLI displays the
-board and move history after each turn, rejects malformed or illegal moves,
-and reports check, claimable draws, and game-ending results. Type `quit` to
-leave the game.
+The AI requires a running [Ollama](https://ollama.com/) service and the default
+model downloaded locally:
+
+```bash
+ollama pull gemma4:e2b
+```
+
+Enter your moves in UCI notation, such as `e2e4`. The CLI displays the board
+and move history, rejects malformed or illegal moves, and reports check,
+claimable draws, and game-ending results. Type `quit` to leave the game. The
+AI proposes moves through the LangGraph workflow; only legal moves are applied.
+If Ollama is unavailable or the model cannot produce a valid move after the
+retry limit, the CLI reports the failure and ends the game without applying an
+invalid move.
 
 ## Position context API
 
@@ -52,7 +62,8 @@ chess-engine evaluation.
 
 ## Ollama provider
 
-Install and start [Ollama](https://ollama.com/), then download the default model:
+The Ollama provider can also be used independently to generate raw text from a
+prompt. Install and start Ollama, then download the default model:
 
 ```bash
 ollama pull gemma4:e2b
@@ -91,7 +102,8 @@ The workflow provides the model with the observed position, complete legal
 moves, history, and objective analysis. It parses the required JSON response,
 validates every proposed UCI move, and allows at most three total attempts for
 malformed or illegal proposals. Provider failures are reported separately.
-Only a validated move is executed. Human-vs-AI CLI integration is a later step.
+Only a validated move is executed. The CLI assigns White to the human and Black
+to the AI.
 
 ## Run tests
 
