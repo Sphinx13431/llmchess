@@ -1,8 +1,10 @@
-"""Command-line interface for human-vs-human chess."""
+"""Command-line game loop for human-vs-human and human-vs-AI chess."""
 
 from collections.abc import Callable
 
 from .game import ChessGame, GameStatus
+from .provider import LLMProvider, OllamaProvider
+from .workflow import run_ai_turn
 
 InputFunction = Callable[[str], str]
 OutputFunction = Callable[[str], None]
@@ -47,13 +49,17 @@ def play_game(
     game: ChessGame | None = None,
     input_fn: InputFunction | None = None,
     output_fn: OutputFunction | None = None,
+    ai_provider: LLMProvider | None = None,
 ) -> None:
-    """Run a human-vs-human game, accepting UCI moves until game end or quit."""
+    """Run human-vs-human or human-as-White vs. AI-as-Black play."""
     current_game = game if game is not None else ChessGame()
     read_input = input if input_fn is None else input_fn
     write_output = print if output_fn is None else output_fn
 
-    write_output("Chess - human vs. human")
+    if ai_provider is None:
+        write_output("Chess - human vs. human")
+    else:
+        write_output("Chess - human vs. AI (you are White)")
     write_output("Enter moves in UCI format (for example, e2e4). Type 'quit' to exit.")
 
     while True:
@@ -70,6 +76,26 @@ def play_game(
         if status.is_over:
             _display_status(status, write_output)
             return
+
+        if ai_provider is not None and state.side_to_move == "black":
+            write_output("AI is thinking...")
+            result = run_ai_turn(current_game, ai_provider)
+            if not result.success:
+                failure = result.failure_kind or "unknown_failure"
+                message = result.error_message or "No move was applied."
+                write_output(f"AI turn failed ({failure}): {message}")
+                return
+
+            execution = result.state["move_execution"]
+            if execution is None:
+                raise RuntimeError("Successful AI turn did not return move details.")
+            write_output(
+                f"AI played {execution['san']} ({execution['uci']})."
+            )
+            reasoning = result.state["reasoning"]
+            if reasoning:
+                write_output(f"AI reasoning: {reasoning}")
+            continue
 
         try:
             proposed_move = read_input(
@@ -93,5 +119,5 @@ def play_game(
 
 
 def main() -> None:
-    """Start the command-line chess game."""
-    play_game()
+    """Start a human-White versus Ollama-Black chess game."""
+    play_game(ai_provider=OllamaProvider())
