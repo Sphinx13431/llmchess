@@ -1,12 +1,29 @@
 import unittest
+from unittest.mock import patch
 
-from llmchess import ChessGame
-from llmchess.cli import play_game
+from llmchess import ChessGame, ModelInvocationError
+from llmchess.cli import main, play_game
+
+
+class StubProvider:
+    def __init__(self, responses: list[str | Exception]) -> None:
+        self.responses = iter(responses)
+        self.prompts: list[str] = []
+
+    def generate(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        response = next(self.responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 class ChessCliTests(unittest.TestCase):
     def run_cli(
-        self, moves: list[str], game: ChessGame | None = None
+        self,
+        moves: list[str],
+        game: ChessGame | None = None,
+        ai_provider: StubProvider | None = None,
     ) -> tuple[list[str], ChessGame]:
         output: list[str] = []
         inputs = iter(moves)
@@ -18,7 +35,7 @@ class ChessCliTests(unittest.TestCase):
             except StopIteration:
                 raise EOFError from None
 
-        play_game(current_game, read_input, output.append)
+        play_game(current_game, read_input, output.append, ai_provider)
         return output, current_game
 
     def test_valid_uci_moves_are_played_and_quit_is_handled(self) -> None:
@@ -54,6 +71,66 @@ class ChessCliTests(unittest.TestCase):
 
         self.assertEqual(game.get_move_history(), ())
         self.assertEqual(output[-1], "Input ended; game abandoned.")
+
+    def test_ai_plays_black_after_human_move(self) -> None:
+        provider = StubProvider(
+            ['{"move":"e7e5","reasoning":"Contest the center."}']
+        )
+
+        output, game = self.run_cli(["e2e4", "quit"], ai_provider=provider)
+
+        self.assertEqual(
+            [move.uci for move in game.get_move_history()],
+            ["e2e4", "e7e5"],
+        )
+        self.assertIn("Chess - human vs. AI (you are White)", output)
+        self.assertIn("AI is thinking...", output)
+        self.assertIn("AI played e5 (e7e5).", output)
+        self.assertIn("AI reasoning: Contest the center.", output)
+        self.assertEqual(len(provider.prompts), 1)
+
+    def test_ai_checkmate_ends_the_cli_game(self) -> None:
+        provider = StubProvider(
+            [
+                '{"move":"e7e5","reasoning":"Open the queen."}',
+                '{"move":"d8h4","reasoning":"Deliver checkmate."}',
+            ]
+        )
+
+        output, game = self.run_cli(
+            ["f2f3", "g2g4"],
+            ai_provider=provider,
+        )
+
+        self.assertEqual(
+            [move.uci for move in game.get_move_history()],
+            ["f2f3", "e7e5", "g2g4", "d8h4"],
+        )
+        self.assertIn("Black wins by checkmate (0-1).", output)
+        self.assertEqual(len(provider.prompts), 2)
+
+    def test_ai_failure_is_reported_and_game_stops_without_invalid_move(self) -> None:
+        provider = StubProvider([ModelInvocationError("Ollama is unavailable")])
+        game = ChessGame()
+        expected_game = ChessGame()
+        expected_game.execute_move("e2e4")
+        expected_fen = expected_game.get_board_state().fen
+
+        output, _ = self.run_cli(["e2e4"], game, provider)
+
+        self.assertIn("AI turn failed (model_error):", output[-1])
+        self.assertEqual(game.get_board_state().fen, expected_fen)
+        self.assertEqual([move.uci for move in game.get_move_history()], ["e2e4"])
+
+    def test_main_starts_game_with_ollama_provider(self) -> None:
+        with (
+            patch("llmchess.cli.OllamaProvider") as ollama_provider,
+            patch("llmchess.cli.play_game") as play,
+        ):
+            main()
+
+        ollama_provider.assert_called_once_with()
+        play.assert_called_once_with(ai_provider=ollama_provider.return_value)
 
 
 if __name__ == "__main__":
